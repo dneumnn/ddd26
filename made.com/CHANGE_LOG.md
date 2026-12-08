@@ -1,5 +1,48 @@
 # Change log
 
+## 2026-12-08: Repository, unit of work and two use cases (F7–F9)
+
+### Instruction
+
+> Implement the Repository and 2 use cases. Out of scope for now: FastAPI and SQLite.
+
+| # | Feature | Contents | Done when (tests) |
+|---|---|---|---|
+| F7 | Repository and unit of work interfaces + fakes | `OrderRepository` (abstract base class), `UnitOfWork` context manager that always rolls back on exit; `InMemoryOrderRepository`, `FakeUnitOfWork` | used by F8 tests |
+| F8 | Use case: place and pay order | `place_and_pay_order()`: factory → pay → add → commit | `test_place_and_pay_order_succeeds`, `test_empty_cart_is_rejected_and_nothing_is_committed` |
+| F9 | Use case: get order details | `get_order_details()` loads the whole aggregate | none yet (shown via the API) |
+
+### What changed
+
+| File | Change |
+|---|---|
+| `order_management/domain.py` | New exception `OrderNotFound` and new interface `OrderRepository(ABC)` with `add()` and `get()` |
+| `order_management/application.py` | New file: the `UnitOfWork(ABC)` interface and the use cases `place_and_pay_order()` and `get_order_details()` |
+| `order_management/test_use_cases.py` | The fakes `InMemoryOrderRepository` and `FakeUnitOfWork`, plus 2 F8 tests (22 tests in total) |
+| `UBIQUITOUS_LANGUAGE.md` | Added the terms order repository, unit of work, place and pay order, get order details, and the exception "Order not found" |
+
+The F8 tests were written first and failed, then the code was written and all 22 tests passed.
+
+### Design decisions
+
+1. **Dependency inversion.**
+   - The domain defines `OrderRepository` and the application layer defines `UnitOfWork`, both as abstract base classes.
+   - For now, the only implementations are the fakes in the test module. The SQLAlchemy versions come later in `infrastructure.py`.
+   - `application.py` imports only the standard library and `domain`.
+2. **The repository behaves like a collection.** It has `add(order)` and `get(order_id) -> Order | None`. It never commits.
+3. **`UnitOfWork.__exit__` always calls `rollback()`**, as F7 requires. After `commit()` this does nothing; otherwise it throws away work that was never committed. `__enter__` returns `self`, typed as `Self`.
+4. **`place_and_pay_order()` follows the order F8 gives:** factory → `pay()` → `uow.orders.add()` → `uow.commit()`, and it returns the order id. Any domain error is raised before `add`, so nothing is stored or committed.
+5. **`get_order_details()` returns the whole `Order` aggregate.** It raises `OrderNotFound` (an `EntityNotFoundError`, so a later 404) if there is no such order. It doesn't commit, because it only reads.
+6. **The fakes live in `test_use_cases.py`**, as ARCHITECTURE.md §3 specifies. `InMemoryOrderRepository` stores orders in a `dict`. `FakeUnitOfWork` records whether `commit()` was called in a `committed` flag.
+
+### Design choices to check
+
+- **`get()` returns `Order | None`, and the use case raises `OrderNotFound`.** The alternative is for the repository itself to raise. That would mean every implementation repeats the check.
+- **`get_order_details()` returns the domain object.** The future API layer then maps it to a Pydantic DTO. The alternative is a separate read model or DTO in the application layer.
+- **There are no tests for F9 yet**, following the lecturer's table ("none yet, shown via the API"). ARCHITECTURE.md §12 says to write tests first, so tests could be added now with `FakeUnitOfWork`: one for the found case and one for `OrderNotFound`.
+- **`InMemoryOrderRepository.__len__`** exists only so that a test can check "nothing was stored". It is not part of the `OrderRepository` interface.
+- **`OrderNotFound`** is a new domain exception that the lecturer's table doesn't list.
+
 ## 2026-12-08: Create order from cart (F6)
 
 ### Instruction

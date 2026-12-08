@@ -16,6 +16,10 @@
 | Add line | Put a new SKU on a placed order (through the root) | `Order.add_line()` |
 | Change line quantity | Set a new quantity on an existing line of a placed order (through the root) | `Order.change_line_quantity()` |
 | Pay | Move a placed, non-empty order to Paid | `Order.pay()` |
+| Order repository | Collection-like access to orders (`add`, `get`); never commits | `OrderRepository` |
+| Unit of work | Atomic transaction boundary around a use case; rolls back unless committed | `UnitOfWork` |
+| Place and pay order | Use case: create an order from a cart, pay it, store it | `place_and_pay_order()` |
+| Get order details | Use case: load a whole order aggregate by its order reference | `get_order_details()` |
 | Create order from cart | Turn a non-empty cart into a new Placed order with a generated order reference | `OrderFactory.create_from_cart()` |
 
 ## Domain exceptions
@@ -23,6 +27,7 @@
 | Term | Rule broken | Code | Category |
 |---|---|---|---|
 | Invalid quantity | Quantity must be positive | `InvalidQuantity` | `DomainValidationError` |
+| Order not found | No order exists with this order reference | `OrderNotFound` | `EntityNotFoundError` |
 | Empty cart | An order cannot be created from an empty cart | `EmptyCart` | `DomainValidationError` |
 | Duplicate SKU | A SKU appears at most once per order | `DuplicateSku` | `BusinessRuleViolation` |
 | Unknown order line | The order has no line with this id | `UnknownOrderLine` | `EntityNotFoundError` |

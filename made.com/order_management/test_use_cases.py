@@ -2,6 +2,7 @@ from decimal import Decimal
 
 import pytest
 
+from order_management.application import UnitOfWork, place_and_pay_order
 from order_management.domain import (
     DuplicateSku,
     EmptyCart,
@@ -12,6 +13,7 @@ from order_management.domain import (
     OrderFactory,
     OrderLine,
     OrderNotModifiable,
+    OrderRepository,
     OrderStatus,
     UnknownOrderLine,
 )
@@ -224,3 +226,58 @@ def test_a_cart_with_a_duplicate_sku_is_rejected() -> None:
 
     with pytest.raises(DuplicateSku):
         OrderFactory.create_from_cart(customer_id="customer-1", items=cart)
+
+
+# F7 — In-memory fakes for the repository and unit of work
+
+
+class InMemoryOrderRepository(OrderRepository):
+    def __init__(self) -> None:
+        self._orders: dict[str, Order] = {}
+
+    def add(self, order: Order) -> None:
+        self._orders[order.id] = order
+
+    def get(self, order_id: str) -> Order | None:
+        return self._orders.get(order_id)
+
+    def __len__(self) -> int:
+        return len(self._orders)
+
+
+class FakeUnitOfWork(UnitOfWork):
+    def __init__(self) -> None:
+        self.orders = InMemoryOrderRepository()
+        self.committed = False
+
+    def commit(self) -> None:
+        self.committed = True
+
+    def rollback(self) -> None:
+        pass
+
+
+# F8 — Use case: place and pay order
+
+
+def test_place_and_pay_order_succeeds() -> None:
+    uow = FakeUnitOfWork()
+
+    order_id = place_and_pay_order(customer_id="customer-1", items=make_cart(), uow=uow)
+
+    assert uow.committed
+    order = uow.orders.get(order_id)
+    assert order is not None
+    assert order.customer_id == "customer-1"
+    assert order.status is OrderStatus.PAID
+    assert order.total_amount == Decimal("319.99")
+
+
+def test_empty_cart_is_rejected_and_nothing_is_committed() -> None:
+    uow = FakeUnitOfWork()
+
+    with pytest.raises(EmptyCart):
+        place_and_pay_order(customer_id="customer-1", items=[], uow=uow)
+
+    assert not uow.committed
+    assert len(uow.orders) == 0

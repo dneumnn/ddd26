@@ -1,5 +1,6 @@
 """Order Management domain model: pure Python, standard library only."""
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
@@ -23,6 +24,10 @@ class EntityNotFoundError(DomainError):
 
 
 class UnknownOrderLine(EntityNotFoundError):
+    pass
+
+
+class OrderNotFound(EntityNotFoundError):
     pass
 
 
@@ -188,3 +193,16 @@ class OrderFactory:
                 unit_price=Decimal(str(item["unit_price"])),
             )
         return order
+
+
+# --- Repository (interface) --------------------------------------------------
+
+
+class OrderRepository(ABC):
+    """Collection-like access to Order aggregates. Never commits."""
+
+    @abstractmethod
+    def add(self, order: Order) -> None: ...
+
+    @abstractmethod
+    def get(self, order_id: str) -> Order | None: ...
