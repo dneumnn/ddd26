@@ -12,5 +12,20 @@
 | Order status | Lifecycle state of an order | `OrderStatus` |
 | Customer | Another aggregate; referenced by ID only | `customer_id: str` |
 | Cart | Input from the shop front end used to create an order | `items: list[dict]` with keys `sku`, `quantity`, `unit_price` |
+| Order line id | Identity of an order line; two lines are equal iff their ids are equal | `OrderLine.id` |
+| Add line | Put a new SKU on a placed order (through the root) | `Order.add_line()` |
+| Change line quantity | Set a new quantity on an existing line of a placed order (through the root) | `Order.change_line_quantity()` |
+| Pay | Move a placed, non-empty order to Paid | `Order.pay()` |
+
+## Domain exceptions
+
+| Term | Rule broken | Code | Category |
+|---|---|---|---|
+| Invalid quantity | Quantity must be positive | `InvalidQuantity` | `DomainValidationError` |
+| Duplicate SKU | A SKU appears at most once per order | `DuplicateSku` | `BusinessRuleViolation` |
+| Unknown order line | The order has no line with this id | `UnknownOrderLine` | `EntityNotFoundError` |
+| Order not modifiable | Lines can only be added or changed while the order is Placed | `OrderNotModifiable` | `BusinessRuleViolation` |
+| Empty order | An order without lines cannot be paid | `EmptyOrder` | `BusinessRuleViolation` |
+| Order already paid | An order can be paid only once | `OrderAlreadyPaid` | `BusinessRuleViolation` |
 
 **Order status lifecycle:** `Placed → Paid → Allocated → Shipped → Delivered`
