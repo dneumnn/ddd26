@@ -86,44 +86,55 @@ UPDATE always the ubiquitous language inUBIQUITOUS_LANGUAGE.md
 
 ---
 
-## 7. Persistence: SQLAlchemy Imperative Mapping (`adapters/orm.py`)
-Follow these exact rules when mapping the domain model to relational tables:
+## 7. Persistence: ORM models + explicit mapping (`infrastructure.py`)
+The domain classes are **not** mapped by SQLAlchemy. Persistence uses separate ORM models and translates explicitly between the two worlds. Follow these rules:
 
-1. **Table Definitions:** Define all tables explicitly using `sqlalchemy.Table` and a shared `registry()`.
-2. **Imperative Mapping:** Bind domain dataclasses to tables inside a `start_mappers()` function using `mapper_registry.map_imperatively(...)`.
-3. **Value Objects Mapping:** Use `sqlalchemy.orm.composite(ValueObjectClass, col1, col2)` to flatten Value Objects into columns on the parent table.
-4. **Aggregate Relationships:** Always configure `cascade="all, delete-orphan"` on Aggregate child relationships so removed child entities are deleted from the DB rather than orphaned.
-5. **Lifecycle Safety:**
-   - Ensure `start_mappers()` is idempotent or called strictly once at application startup (e.g., via FastAPI `lifespan`).
-   - Remember that SQLAlchemy bypasses `__init__` and `__post_init__` when loading rows from the DB. If post-load setup is required, use `@event.listens_for(Model, "load")` in `orm.py`.
+1. **Engine and session:** Define `DATABASE_URL = "sqlite:///shop.db"`, a module-level `engine = create_engine(DATABASE_URL)` and `SessionFactory = sessionmaker(bind=engine)`. `create_tables()` calls `Base.metadata.create_all(engine)` once, from the composition root.
+2. **ORM models:** Declare one model per table with `class Base(DeclarativeBase)`, typed `Mapped[...]` and `mapped_column(...)`, e.g. `OrderModel` (`orders`) and `OrderLineModel` (`order_lines`). ORM models live only in `infrastructure.py` and never leave it.
+3. **Explicit mapping:** Translate with two private functions in `infrastructure.py`:
+   - `_to_orm(order: Order) -> OrderModel`: copies the aggregate, including its lines, into ORM models.
+   - `_to_domain(model: OrderModel) -> Order`: rebuilds the aggregate from the stored state. Create the root with its constructor, then restore its private state (`_lines`, `_status`) directly. Don't replay domain methods such as `add_line()` or `pay()`, because they would fail for orders that are no longer Placed.
+4. **Aggregate relationships:** Configure `cascade="all, delete-orphan"` on the aggregate's child relationship, so the child rows belong to the root row. Keep the order of the children with a `position` column and `order_by`.
+5. **Money:** SQLite has no exact decimal type, so store `Decimal` values as text (e.g. `"10.00"`) and convert them back with `Decimal(...)` in `_to_domain()`. Never use `float`.
+6. **Repository:** `SqlAlchemyOrderRepository` takes a `Session`.
+   - `add()` calls `session.add(_to_orm(order))`.
+   - `get()` returns `None` or `_to_domain(session.get(OrderModel, id))`.
+   - It never commits.
+   - Changes to a loaded aggregate are not tracked automatically, so an update needs an explicit save path (e.g. `session.merge(_to_orm(order))`).
 
 ```python
-# Reference pattern for adapters/orm.py
-mapper_registry = registry()
+# Reference pattern for infrastructure.py
+class OrderModel(Base):
+    __tablename__ = "orders"
 
-def start_mappers() -> None:
-    mapper_registry.map_imperatively(
-        OrderLine,
-        order_lines_table,
-        properties={
-            "unit_price": composite(
-                Money,
-                order_lines_table.c.unit_price_amount,
-                order_lines_table.c.unit_price_currency,
-            )
-        },
+    id: Mapped[str] = mapped_column(primary_key=True)
+    customer_id: Mapped[str]
+    status: Mapped[str]
+    lines: Mapped[list["OrderLineModel"]] = relationship(
+        cascade="all, delete-orphan",
+        order_by="OrderLineModel.position",
     )
-    mapper_registry.map_imperatively(
-        Order,
-        orders_table,
-        properties={
-            "_lines": relationship(
-                OrderLine,
-                collection_class=list,
-                cascade="all, delete-orphan",
-            )
-        },
-    )
+
+
+class OrderLineModel(Base):
+    __tablename__ = "order_lines"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"))
+    position: Mapped[int]
+    sku: Mapped[str]
+    quantity: Mapped[int]
+    unit_price: Mapped[str]  # exact decimal as text
+
+
+def _to_domain(model: OrderModel) -> Order:
+    order = Order(id=model.id, customer_id=model.customer_id)
+    order._lines = [
+        OrderLine(id=l.id, sku=l.sku, quantity=l.quantity, unit_price=Decimal(l.unit_price))
+        for l in model.lines
+    ]
+    order._status = OrderStatus(model.status)
+    return order
 ```
 
 ---
@@ -152,7 +163,7 @@ def place_order(customer_id: str, items: list[dict], uow: AbstractUnitOfWork) ->
 ---
 
 ## 9. API Layer: FastAPI Microservice (`entrypoints/fastapi_app.py`)
-1. **Startup Lifespan:** Initialize the database engine, call `start_mappers()`, and create tables (or verify migrations) inside FastAPI's `@asynccontextmanager async def lifespan(app: FastAPI):`.
+1. **Startup Lifespan:** Call `create_tables()` (or verify migrations) inside FastAPI's `@asynccontextmanager async def lifespan(app: FastAPI):`.
 2. **Pydantic Schemas:** Keep Pydantic `BaseModel` classes strictly in `entrypoints/` for HTTP request/response serialization. Never pass Pydantic models into the domain or service layers.
 3. **Dependency Injection:** Provide `SqlAlchemyUnitOfWork` via FastAPI's `Depends(get_uow)`.
 4. **Exception Translation:** Register global `@app.exception_handler` hooks to translate `domain/exceptions.py` into clean HTTP status codes (e.g., `DomainValidationError` -> `400 Bad Request`, `EntityNotFoundError` -> `404 Not Found`, `BusinessRuleViolation` -> `409 Conflict`).
@@ -162,7 +173,7 @@ def place_order(customer_id: str, items: list[dict], uow: AbstractUnitOfWork) ->
 ## 10. Testing Strategy Requirements
 Whenever generating tests, follow this pyramid:
 1. **Unit Tests (`tests/unit/`):** Test Entities, Value Objects, Factories, Domain Services, and Application Services using a `FakeUnitOfWork` and `FakeRepository` (backed by Python `set`/`dict`). Zero database I/O.
-2. **Integration Tests (`tests/integration/`):** Test `adapters/orm.py` and `SqlAlchemyUnitOfWork` against an in-memory SQLite database to verify imperative mappings, `composite` value objects, and `delete-orphan` cascades.
+2. **Integration Tests (`tests/integration/`):** Test `SqlAlchemyOrderRepository` and `SqlAlchemyUnitOfWork` against an in-memory SQLite database. Check that `_to_orm()`/`_to_domain()` round-trip the whole aggregate (lines, status, exact `Decimal` prices) and that the `delete-orphan` cascade removes child rows. These tests live in their own module, because `test_use_cases.py` must not import `infrastructure`.
 3. **E2E Tests (`tests/e2e/`):** Test FastAPI endpoints using `TestClient`.
 
 ## 11. Code style

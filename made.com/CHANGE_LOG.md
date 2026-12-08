@@ -1,5 +1,53 @@
 # Change log
 
+## 2026-12-08: SQLite persistence (F10)
+
+### Instruction
+
+> Implement the SQLAlchemyOrderRepository. Also update the pip install line in README.md.
+
+| # | Feature | Contents | Done when (tests) | Script step |
+|---|---|---|---|---|
+| F10 | SQLite persistence | ORM models, explicit `_to_orm()`/`_to_domain()` mapping, `SqlAlchemyOrderRepository`, `SqlAlchemyUnitOfWork` | demo only | 6 |
+
+### What changed
+
+| File | Change |
+|---|---|
+| `order_management/infrastructure.py` | New file containing: <ul><li>the engine (`sqlite:///shop.db`) and `SessionFactory`</li><li>the declarative ORM models `OrderModel` and `OrderLineModel`, and `create_tables()`</li><li>the mapping functions `_to_orm()` and `_to_domain()`</li><li>`SqlAlchemyOrderRepository` and `SqlAlchemyUnitOfWork`</li></ul> |
+| `order_management/demo.py` | New demo script, run with `python -m order_management.demo`. It places and pays an order, loads it back in a new unit of work, and shows that an empty cart is rejected without committing anything. |
+| `.gitignore` | New; ignores `shop.db` |
+| `../README.md` | `pip install pytest "sqlalchemy>=2.0"`, plus the demo command |
+
+The 22 existing tests still pass. F10 has no tests, as specified ("demo only").
+
+### Design decisions
+
+1. **Separate ORM models with explicit mapping.**
+   - `OrderModel` and `OrderLineModel` use `DeclarativeBase`, `Mapped` and `mapped_column`, as in ARCHITECTURE.md §2. `_to_orm()` and `_to_domain()` translate between them and the domain classes.
+   - The domain classes are not mapped, so `domain.py` is unchanged.
+   - The imperative mapping (`map_imperatively`) described in ARCHITECTURE.md §7 and CLAUDE.md is **not** used. This was confirmed for F10 because the lecturer's table asks for explicit mapping.
+2. **`cascade="all, delete-orphan"` on `OrderModel.lines`**, so the order lines belong to the order row.
+3. **Lines keep their order.** A `position` column and `order_by` on the relationship make lines load back in the order they were added.
+4. **`unit_price` is stored as text**, for example `"10.00"`. SQLite has no exact decimal type, and SQLAlchemy's `Numeric` on SQLite warns about this and can round. `_to_domain()` converts the text back with `Decimal(...)`, so money stays exact.
+5. **Loading an order restores the stored state as it is.**
+   - `_to_domain()` builds `Order(id, customer_id)` and then sets `_lines` and `_status` directly.
+   - Replaying `add_line()` and `pay()` would fail for orders that are no longer Placed.
+   - `OrderLine.__post_init__` still validates the quantity of each loaded line.
+6. **The repository never commits.** `add()` calls `session.add(_to_orm(order))`. `get()` uses `session.get()` and returns `None` or a domain `Order`.
+7. **`SqlAlchemyUnitOfWork` reuses the base class's always-rollback `__exit__`.** On `__enter__` it opens a new session and attaches the repository. On exit it rolls back and then closes the session.
+8. **`demo.py` is a small composition root.** It is the only place that picks `SqlAlchemyUnitOfWork`. It disposes of the engine at the end so that Python 3.14 doesn't warn about an unclosed SQLite connection.
+9. **The dependency rule holds.** `domain.py`, `application.py` and `test_use_cases.py` don't import SQLAlchemy.
+
+### Design choices to check
+
+- **Infrastructure writes the private fields of `Order`** (`_lines` and `_status`) when it loads an order. The alternative is a reconstitution factory method in the domain, for example `Order.reconstitute(...)`.
+- **Prices are stored as text** rather than with `Numeric`. This keeps money exact, but arithmetic on prices in SQL isn't possible.
+- **`add()` only inserts.** With explicit mapping, changes to a loaded `Order` are not tracked. A future use case that changes a stored order, such as paying an existing order, will need a way to save it, for example `session.merge(_to_orm(order))` or a `save()` method.
+- **There are no integration tests**, following the table ("demo only"). ARCHITECTURE.md §10 suggests in-memory SQLite integration tests. They would need their own test module, because `test_use_cases.py` must not import `infrastructure`.
+- **`engine` and `SessionFactory` are created at import time** with the fixed URL `sqlite:///shop.db`. `shop.db` ends up in whatever directory you run from.
+- **`demo.py` is not in the module list of ARCHITECTURE.md §3.** It was added on request.
+
 ## 2026-12-08: Repository, unit of work and two use cases (F7–F9)
 
 ### Instruction
