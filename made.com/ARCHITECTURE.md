@@ -162,11 +162,11 @@ def place_order(customer_id: str, items: list[dict], uow: AbstractUnitOfWork) ->
 
 ---
 
-## 9. API Layer: FastAPI Microservice (`entrypoints/fastapi_app.py`)
+## 9. API Layer: FastAPI Microservice (`api.py`)
 1. **Startup Lifespan:** Call `create_tables()` (or verify migrations) inside FastAPI's `@asynccontextmanager async def lifespan(app: FastAPI):`.
-2. **Pydantic Schemas:** Keep Pydantic `BaseModel` classes strictly in `entrypoints/` for HTTP request/response serialization. Never pass Pydantic models into the domain or service layers.
+2. **Pydantic Schemas:** Keep Pydantic `BaseModel` classes strictly in `api.py` for HTTP request/response serialization. Map the aggregate to a response DTO with a static `from_domain()` method. Pass request data to use cases as primitives or plain dicts (`model_dump()`). Never pass Pydantic models into the domain or service layers.
 3. **Dependency Injection:** Provide `SqlAlchemyUnitOfWork` via FastAPI's `Depends(get_uow)`.
-4. **Exception Translation:** Register global `@app.exception_handler` hooks to translate `domain/exceptions.py` into clean HTTP status codes (e.g., `DomainValidationError` -> `400 Bad Request`, `EntityNotFoundError` -> `404 Not Found`, `BusinessRuleViolation` -> `409 Conflict`).
+4. **Exception Translation:** Register global `@app.exception_handler` hooks that translate domain exceptions into HTTP status codes: `EntityNotFoundError` -> `404 Not Found`, every other `DomainError` (validation errors and business rule violations) -> `400 Bad Request`. The body is `{"detail": str(error), "error": type(error).__name__}`. Don't constrain fields in the DTOs that the domain already validates (e.g. `quantity`); otherwise Pydantic answers with 422 before the domain rule is reached.
 
 ---
 

@@ -1,5 +1,116 @@
 # Change log
 
+## 2026-12-08: End-to-end API test
+
+### Instruction
+
+> Write a test that starts the order management service with uvicorn, then creates some orders in the database with an HTTP client, then reads the orders with their order lines and checks that the created fields are returned. After the test is finished, stop the server.
+
+### What changed
+
+| File | Change |
+|---|---|
+| `order_management/test_api.py` | New file with the test `test_created_orders_are_returned_with_their_order_lines` |
+| `../README.md` | Added the command that runs `test_api.py` |
+
+The new test starts the service and then:
+1. creates 2 orders with 2 and 3 order lines through `POST /orders`
+2. reads each one back through `GET /orders/{order_id}`
+3. checks the order id, `customer_id`, status Paid, the sku, quantity and unit price of every line in order, each line's id and subtotal, and `total_amount`
+
+The whole suite passes in the `made.com` env (23 tests, about 0.7 s). In an environment without FastAPI the test is skipped.
+
+### Design decisions
+
+1. **A real server.** A pytest fixture starts `python -m uvicorn order_management.api:app` as a subprocess, using the interpreter that runs pytest. It waits until `/openapi.json` answers, which takes at most 15 s, and yields the base URL. In `finally` it stops the server with `terminate()`, falling back to `kill()` after 10 s.
+2. **Isolation.** The server picks a free port at random, so it never collides with oMLX on 8000 or a dev server on 8001. It runs with `cwd=tmp_path`, so it creates its own throwaway `shop.db` and never touches the developer's database.
+3. **No new dependency.** The HTTP client is `urllib.request` from the standard library, because `httpx` isn't listed in ARCHITECTURE.md §2.
+4. **A separate test module.** `test_use_cases.py` must not import `infrastructure` or `api`, so this test lives in its own file. It doesn't import any project module; it talks to the server only over HTTP.
+5. **A clear failure if startup goes wrong.** If uvicorn exits during startup, the test fails and shows the server output. If FastAPI or uvicorn isn't installed, `importorskip` skips the test.
+
+### Design choices to check
+
+- **The test departs from ARCHITECTURE.md §10.** That section suggests end-to-end tests with `TestClient` under `tests/e2e/`. This test starts a real uvicorn process instead, as you asked, and lives next to the other tests in `order_management/`.
+- **Silent skip without FastAPI.** Running `pytest` with the base Anaconda Python (no FastAPI) skips the test. It doesn't fail. Use the `made.com` env to run it.
+- **Run time.** Starting the server takes about 0.5 s per test run.
+
+## 2026-12-08: REST API (F11–F12)
+
+### Instruction
+
+> Implement the FastAPI order management service.
+
+| # | Feature | Contents | Done when (tests) |
+|---|---|---|---|
+| F11 | REST API: create order | `POST /orders` → 201 with order_id; domain error → 400 | demo: duplicate SKU or quantity 0 returns 400 |
+| F12 | REST API: read order | `GET /orders/{order_id}` → `OrderResponse` with computed total_amount; unknown order → 404 | demo: POST, then GET |
+
+### What changed
+
+| File | Change |
+|---|---|
+| `order_management/api.py` | New file, the composition root. It contains: <ul><li>the Pydantic DTOs</li><li>a `lifespan` that calls `create_tables()` on startup and `engine.dispose()` on shutdown</li><li>`get_uow()`</li><li>the exception handlers</li><li>`POST /orders` and `GET /orders/{order_id}`</li></ul> |
+| `ARCHITECTURE.md` §9 | <ul><li>Paths now point at `api.py`.</li><li>New rule: the aggregate is mapped to a DTO with `from_domain()`.</li><li>New error mapping: `EntityNotFoundError` → 404, any other `DomainError` → 400.</li><li>New rule: don't constrain DTO fields that the domain already validates.</li></ul> |
+| `../README.md` | Install line is now `pip install pytest "sqlalchemy>=2.0" fastapi uvicorn`, and the `uvicorn` command was added |
+
+FastAPI 0.165 and uvicorn 0.56 are installed in the `made.com` conda env. The 22 existing tests still pass. F11 and F12 have no automated tests, as specified ("demo").
+
+### Demo
+
+Start the server from the `made.com` folder:
+
+```bash
+python -m uvicorn order_management.api:app --reload --port 8001   # Swagger UI: http://127.0.0.1:8001/docs
+```
+
+Then, in a second terminal:
+
+```bash
+# F11: create an order (201)
+curl -s -X POST localhost:8001/orders -H 'content-type: application/json' \
+  -d '{"customer_id":"customer-1","items":[{"sku":"RED-CHAIR","quantity":2,"unit_price":"10.00"},{"sku":"BLUE-SOFA","quantity":1,"unit_price":"299.99"}]}'
+
+# F12: read it back (200, status "Paid", total_amount "319.99")
+curl -s localhost:8001/orders/<order_id>
+
+# F11: duplicate SKU (400 DuplicateSku)
+curl -s -X POST localhost:8001/orders -H 'content-type: application/json' \
+  -d '{"customer_id":"c","items":[{"sku":"RED-CHAIR","quantity":1,"unit_price":"10"},{"sku":"RED-CHAIR","quantity":2,"unit_price":"10"}]}'
+
+# F11: quantity 0 (400 InvalidQuantity)
+curl -s -X POST localhost:8001/orders -H 'content-type: application/json' \
+  -d '{"customer_id":"c","items":[{"sku":"RED-CHAIR","quantity":0,"unit_price":"10"}]}'
+
+# F12: unknown order (404 OrderNotFound)
+curl -s localhost:8001/orders/does-not-exist
+```
+
+Every case above was checked against a running uvicorn server and returned the expected status. An empty cart returns 400 `EmptyCart`.
+
+### Design decisions
+
+1. **`api.py` is the composition root.** It is the only module that picks `SqlAlchemyUnitOfWork`, through `get_uow()` and `Depends`. The tables are created in the FastAPI `lifespan`.
+2. **The DTOs stay in `api.py`.**
+   - The requests are `OrderLineRequest` and `CreateOrderRequest`.
+   - The responses are `CreateOrderResponse`, `OrderLineResponse` and `OrderResponse`.
+   - Request items reach the use case as plain dicts (`model_dump()`), matching the cart format in the ubiquitous language. No Pydantic object enters the application or domain layer.
+3. **`OrderResponse.from_domain()`** maps the aggregate to the response. `subtotal` and `total_amount` come from the domain's computed properties and are never stored. Money is a `Decimal` and is serialized as a JSON string, for example `"319.99"`.
+4. **`quantity` has no Pydantic constraint.** So a quantity of 0 reaches the domain, which raises `InvalidQuantity`, and the API returns 400, as F11 requires. With a constraint, Pydantic would answer 422 first.
+5. **Exceptions are translated by two global handlers.**
+   - `EntityNotFoundError` → 404.
+   - Any other `DomainError` → 400.
+   - Starlette picks the most specific handler by class hierarchy.
+   - The body is `{"detail": ..., "error": "<ExceptionName>"}`.
+6. **The dependency rule holds.** FastAPI and Pydantic are imported only in `api.py`.
+
+### Design choices to check
+
+- **400 instead of 409 for business rule violations.** The F11 row says "domain error → 400", so `DuplicateSku` and the other rule violations return 400. ARCHITECTURE.md §9 previously said 409 and was updated to match.
+- **`POST /orders` returns an order that is already Paid.** That's because it calls `place_and_pay_order()`, the only create use case. A separate "place only" use case would be needed for an order that starts as Placed.
+- **Invalid JSON or wrong types still get FastAPI's default 422.** For example, `"quantity": "abc"` is rejected by Pydantic and never reaches the domain.
+- **There are no automated end-to-end tests**, following the table ("demo"). `TestClient` tests would need `httpx`, which ARCHITECTURE.md §2 doesn't list.
+- **The `customer_id` isn't validated.** The Customer is another aggregate, and orders refer to it only by id.
+
 ## 2026-12-08: SQLite persistence (F10)
 
 ### Instruction
