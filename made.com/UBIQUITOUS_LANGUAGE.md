@@ -16,12 +16,14 @@
 | Add line | Put a new SKU on a placed order (through the root) | `Order.add_line()` |
 | Change line quantity | Set a new quantity on an existing line of a placed order (through the root) | `Order.change_line_quantity()` |
 | Pay | Move a placed, non-empty order to Paid | `Order.pay()` |
+| Create order from cart | Turn a non-empty cart into a new Placed order with a generated order reference | `OrderFactory.create_from_cart()` |
 
 ## Domain exceptions
 
 | Term | Rule broken | Code | Category |
 |---|---|---|---|
 | Invalid quantity | Quantity must be positive | `InvalidQuantity` | `DomainValidationError` |
+| Empty cart | An order cannot be created from an empty cart | `EmptyCart` | `DomainValidationError` |
 | Duplicate SKU | A SKU appears at most once per order | `DuplicateSku` | `BusinessRuleViolation` |
 | Unknown order line | The order has no line with this id | `UnknownOrderLine` | `EntityNotFoundError` |
 | Order not modifiable | Lines can only be added or changed while the order is Placed | `OrderNotModifiable` | `BusinessRuleViolation` |

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
+from typing import Any
 from uuid import uuid4
 
 
@@ -30,6 +31,10 @@ class BusinessRuleViolation(DomainError):
 
 
 class InvalidQuantity(DomainValidationError):
+    pass
+
+
+class EmptyCart(DomainValidationError):
     pass
 
 
@@ -163,3 +168,23 @@ class Order:
 
     def __hash__(self) -> int:
         return hash(self.id)
+
+
+# --- Factory -----------------------------------------------------------------
+
+
+class OrderFactory:
+    """Creates a valid, Placed Order from a cart."""
+
+    @staticmethod
+    def create_from_cart(customer_id: str, items: list[dict[str, Any]]) -> Order:
+        if not items:
+            raise EmptyCart("An order cannot be created from an empty cart")
+        order = Order(id=str(uuid4()), customer_id=customer_id)
+        for item in items:
+            order.add_line(
+                sku=item["sku"],
+                quantity=item["quantity"],
+                unit_price=Decimal(str(item["unit_price"])),
+            )
+        return order

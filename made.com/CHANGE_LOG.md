@@ -1,5 +1,43 @@
 # Change log
 
+## 2026-12-08: Create order from cart (F6)
+
+### Instruction
+
+> Implement the Order factory and follow:
+
+| # | Feature | Contents | Done when (tests) |
+|---|---|---|---|
+| F6 | Create order from cart (factory) | `OrderFactory.create_from_cart()`: rejects an empty cart, generates the ID, builds lines via `add_line()` | `test_create_from_cart` |
+
+### What changed
+
+| File | Change |
+|---|---|
+| `order_management/domain.py` | New exception `EmptyCart` and new class `OrderFactory` with `create_from_cart()` |
+| `order_management/test_use_cases.py` | 4 new tests: `test_create_from_cart` and 3 extra rule tests (20 tests in total) |
+| `UBIQUITOUS_LANGUAGE.md` | Added the term "Create order from cart" and the exception "Empty cart" |
+
+The tests were written first and failed, then the code was written and all 20 tests passed.
+
+### Design decisions
+
+1. **`OrderFactory` lives in `domain.py`**, as ARCHITECTURE.md §3 specifies. It is a class with one static method, `create_from_cart(customer_id, items) -> Order`.
+2. **No line rules are repeated in the factory.** Every cart item goes through `Order.add_line()`, so `InvalidQuantity` and `DuplicateSku` still apply. The resulting order is always valid and Placed.
+3. **The factory generates the order id** as `str(uuid4())`.
+4. **`EmptyCart(DomainValidationError)`** is a new exception, separate from `EmptyOrder`. An empty cart is bad input to creation (a candidate for 400), whereas `EmptyOrder` is a rule about paying (409).
+5. **Unit prices are converted with `Decimal(str(...))`.** This accepts a str, int or Decimal from the cart, and a float passes through `str` first so no binary rounding artifacts get in. Money in the domain stays `Decimal`.
+
+### Design choices to check
+
+- **The cart is a `list[dict[str, Any]]`.** This follows the ubiquitous language. A cart item missing a key raises a plain `KeyError`, not a domain exception. Should malformed carts be rejected in the API layer (Pydantic) instead?
+- **The category of `EmptyCart`.** It is a `DomainValidationError` (400) rather than a `BusinessRuleViolation` (409). Confirm this is the mapping you want.
+- **Float unit prices are accepted.** They are converted through `str`. The alternative is to accept only `Decimal` or `str` and reject floats outright.
+- **Extra tests beyond the required one:**
+  - `test_an_empty_cart_is_rejected`
+  - `test_each_order_gets_its_own_id`
+  - `test_a_cart_with_a_duplicate_sku_is_rejected`
+
 ## 2026-12-08: Order domain model (F1–F5)
 
 ### Instruction
@@ -50,7 +88,7 @@ The features were built in order. For each one, the tests were written first and
 - **Exception categories exist for the later API layer.** The plan is to map them to 400, 404 and 409 (ARCHITECTURE.md §9). If the lecturer wants a flat list of exceptions, they can be simplified.
 - **`OrderAlreadyPaid` is raised for any status other than Placed**, which includes Allocated, Shipped and Delivered as well as Paid. A more specific exception may be needed once those transitions exist.
 - **The order of checks in `pay()`.** "Already paid" is checked before "empty", so a paid order always raises `OrderAlreadyPaid`.
-- **`Order.id` must be passed in.** Nothing generates an order id yet; that is left to the `OrderFactory` that comes later.
+- ~~**`Order.id` must be passed in.**~~ Resolved in F6: `OrderFactory` generates the id.
 - **Extra tests beyond the required list:**
   - `test_a_new_order_is_placed_and_empty`
   - `test_quantity_must_be_positive`

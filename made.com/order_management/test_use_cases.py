@@ -4,10 +4,12 @@ import pytest
 
 from order_management.domain import (
     DuplicateSku,
+    EmptyCart,
     EmptyOrder,
     InvalidQuantity,
     Order,
     OrderAlreadyPaid,
+    OrderFactory,
     OrderLine,
     OrderNotModifiable,
     OrderStatus,
@@ -180,3 +182,45 @@ def test_a_paid_order_cannot_be_changed() -> None:
 
     assert order.lines == (line,)
     assert line.quantity == 1
+
+
+# F6 — Create order from cart (factory)
+
+
+def make_cart() -> list[dict[str, object]]:
+    return [
+        {"sku": "RED-CHAIR", "quantity": 2, "unit_price": Decimal("10.00")},
+        {"sku": "BLUE-SOFA", "quantity": 1, "unit_price": "299.99"},
+    ]
+
+
+def test_create_from_cart() -> None:
+    order = OrderFactory.create_from_cart(customer_id="customer-1", items=make_cart())
+
+    assert isinstance(order.id, str) and order.id
+    assert order.customer_id == "customer-1"
+    assert order.status is OrderStatus.PLACED
+    assert [(line.sku, line.quantity, line.unit_price) for line in order.lines] == [
+        ("RED-CHAIR", 2, Decimal("10.00")),
+        ("BLUE-SOFA", 1, Decimal("299.99")),
+    ]
+    assert order.total_amount == Decimal("319.99")
+
+
+def test_an_empty_cart_is_rejected() -> None:
+    with pytest.raises(EmptyCart):
+        OrderFactory.create_from_cart(customer_id="customer-1", items=[])
+
+
+def test_each_order_gets_its_own_id() -> None:
+    first = OrderFactory.create_from_cart(customer_id="customer-1", items=make_cart())
+    second = OrderFactory.create_from_cart(customer_id="customer-1", items=make_cart())
+
+    assert first.id != second.id
+
+
+def test_a_cart_with_a_duplicate_sku_is_rejected() -> None:
+    cart = make_cart() + [{"sku": "RED-CHAIR", "quantity": 1, "unit_price": "10.00"}]
+
+    with pytest.raises(DuplicateSku):
+        OrderFactory.create_from_cart(customer_id="customer-1", items=cart)
