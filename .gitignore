@@ -1,0 +1,84 @@
+# ==========================================
+# Claude Code & AI Tooling
+# ==========================================
+# Ignore personal/local Claude settings, caches, and logs anywhere in the repo
+# (Keeps https://made.com and .claude/settings.json tracked)
+**/.claude/settings.local.json
+**/.claude/tmp/
+**/.claude/cache/
+**/.claude/*.log
+
+# ==========================================
+# macOS System Files
+# ==========================================
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+
+# Thumbnails & Spotlight
+._*
+.Spotlight-V100
+.Trashes
+
+# ==========================================
+# Python (Root & https://made.com)
+# ==========================================
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments (works whether located at root/.venv or https://made.com)
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# Distribution / packaging
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Testing, Coverage & Linters (pytest, ruff, mypy)
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+*.cover
+*.py,cover
+.hypothesis/
+nosetests.xml
+coverage.xml
+
+
+# ==========================================
+# Secrets & Environment Variables
+# ==========================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ==========================================
+# Common Editors (VS Code / Cursor / PyCharm)
+# ==========================================
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.cursor/
+.idea/
